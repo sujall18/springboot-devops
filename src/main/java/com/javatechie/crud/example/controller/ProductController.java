@@ -54,4 +54,20 @@ public class ProductController {
         .filter(p -> p.getName().toLowerCase().contains(keyword.toLowerCase()))
         .collect(Collectors.toList());
     }
+
+    @GetMapping("/products/search")
+    public ResponseEntity<?> searchProducts(@RequestParam Optional<String> keyword) {
+        if (keyword.isEmpty() || keyword.get().isBlank()) {
+            return ResponseEntity.badRequest().body("Keyword is required");
+        }
+        List<Product> results = service.getProducts().stream()
+            .filter(p -> p.getName().toLowerCase().contains(keyword.get().toLowerCase()))
+            .collect(Collectors.toList());
+
+        if (results.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("No products found");
+        }
+    return ResponseEntity.ok(results);
+    }
+
 }
