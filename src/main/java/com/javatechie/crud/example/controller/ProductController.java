@@ -48,5 +48,10 @@ public class ProductController {
         return service.deleteProduct(id);
     }
 
-    
+    @GetMapping("/products/search")
+    public List<Product> searchProducts(@RequestParam String keyword) {
+        return service.getProducts().stream()
+        .filter(p -> p.getName().toLowerCase().contains(keyword.toLowerCase()))
+        .collect(Collectors.toList());
+    }
 }
