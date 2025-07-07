@@ -1,0 +1,9 @@
+.env
+
+target/
+!.mvn/wrapper/maven-wrapper.jar
+.mvn/
+log/
+logs/
+*.log
+minikube-linux-amd64

@@ -1,0 +1,53 @@
+### Add a product
+POST http://localhost:8080/addProduct
+Content-Type: application/json
+
+{
+  "name": "iPhone",
+  "quantity": 10,
+  "price": 99999.99
+}
+
+### Add multiple products
+POST http://localhost:8080/addProducts
+Content-Type: application/json
+
+[
+  {
+    "name": "Laptop",
+    "quantity": 5,
+    "price": 55000.0
+  },
+  {
+    "name": "Watch",
+    "quantity": 20,
+    "price": 1999.0
+  }
+]
+
+### Get all products
+GET http://localhost:8080/products
+
+### Get product by ID
+GET http://localhost:8080/productById/1
+
+### Get product by name
+GET http://localhost:8080/product/Watch
+
+### Update a product
+PUT http://localhost:8080/update
+Content-Type: application/json
+
+{
+  "id": 1,
+  "name": "iPhone Pro",
+  "quantity": 15,
+  "price": 105000.0
+}
+
+### Delete product by ID
+DELETE http://localhost:8080/delete/1
+
+### Search by keyword
+GET http://spring-crud.local/v1.1/products/search?keyword=Lap
+
