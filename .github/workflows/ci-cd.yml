@@ -1,0 +1,218 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Set up JDK 11
+      uses: actions/setup-java@v3
+      with:
+        java-version: '11'
+        distribution: 'temurin'
+        cache: maven
+
+    - name: Build with Maven
+      run: mvn clean install -DskipTests
+
+    - name: Run Tests
+      run: mvn test
+
+    - name: Generate Coverage Report
+      run: mvn jacoco:report
+
+    - name: Upload Coverage to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        files: ./target/site/jacoco/jacoco.xml
+        fail_ci_if_error: false
+
+    - name: Check Code Quality with CheckStyle
+      run: mvn checkstyle:check
+      continue-on-error: true
+
+    - name: Build Docker Image
+      run: |
+        docker build -t spring-crud:${{ github.sha }} .
+        docker tag spring-crud:${{ github.sha }} spring-crud:latest
+
+    - name: Run Docker Container Tests
+      run: |
+        docker run -d -p 8080:8080 --name spring-crud-test spring-crud:latest
+        sleep 10
+        curl -f http://localhost:8080/v1/products || exit 1
+        docker stop spring-crud-test
+
+    - name: SonarQube Analysis
+      run: mvn clean org.jacoco:jacoco-maven-plugin:prepare-agent test jacoco:report
+      continue-on-error: true
+
+  security-scan:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Run Trivy vulnerability scanner
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
+      continue-on-error: true
+
+    - name: Upload Trivy results to GitHub Security tab
+      uses: github/codeql-action/upload-sarif@v2
+      with:
+        sarif_file: 'trivy-results.sarif'
+      continue-on-error: true
+
+    - name: Check Dependencies for Vulnerabilities
+      uses: dependency-check/Dependency-Check_Action@main
+      with:
+        path: '.'
+        format: 'JSON'
+        args: >
+          --enableExperimental
+      continue-on-error: true
+
+  code-analysis:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Set up JDK 11
+      uses: actions/setup-java@v3
+      with:
+        java-version: '11'
+        distribution: 'temurin'
+        cache: maven
+
+    - name: Run SpotBugs
+      run: mvn spotbugs:check
+      continue-on-error: true
+
+    - name: Run PMD
+      run: mvn pmd:check
+      continue-on-error: true
+
+  integration-test:
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: springboot_crud
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=3
+        ports:
+          - 3306:3306
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Set up JDK 11
+      uses: actions/setup-java@v3
+      with:
+        java-version: '11'
+        distribution: 'temurin'
+        cache: maven
+
+    - name: Wait for MySQL
+      run: |
+        until mysqladmin ping -h127.0.0.1 -uroot -proot --silent; do
+          echo 'waiting for mysql...'
+          sleep 1
+        done
+
+    - name: Run Integration Tests
+      run: mvn clean test -Dspring.profiles.active=prod -Dspring.datasource.url=jdbc:mysql://localhost:3306/springboot_crud -Dspring.datasource.username=root -Dspring.datasource.password=root
+      continue-on-error: true
+
+  build-artifact:
+    needs: [build-and-test, security-scan]
+    runs-on: ubuntu-latest
+    if: success()
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Set up JDK 11
+      uses: actions/setup-java@v3
+      with:
+        java-version: '11'
+        distribution: 'temurin'
+        cache: maven
+
+    - name: Build JAR
+      run: mvn clean package -DskipTests
+
+    - name: Upload JAR Artifact
+      uses: actions/upload-artifact@v3
+      with:
+        name: spring-crud-app
+        path: target/*.jar
+
+    - name: Log in to Docker Hub
+      if: github.event_name == 'push'
+      uses: docker/login-action@v2
+      with:
+        username: ${{ secrets.DOCKER_USERNAME }}
+        password: ${{ secrets.DOCKER_PASSWORD }}
+      continue-on-error: true
+
+    - name: Build and Push Docker Image
+      if: github.event_name == 'push'
+      uses: docker/build-push-action@v4
+      with:
+        context: .
+        push: true
+        tags: |
+          ${{ secrets.DOCKER_USERNAME }}/spring-crud:${{ github.sha }}
+          ${{ secrets.DOCKER_USERNAME }}/spring-crud:latest
+      continue-on-error: true
+
+  notify:
+    needs: [build-and-test, security-scan, code-analysis]
+    runs-on: ubuntu-latest
+    if: always()
+
+    steps:
+    - name: Determine Status
+      id: status
+      run: |
+        if [[ "${{ needs.build-and-test.result }}" == "success" && \
+              "${{ needs.security-scan.result }}" == "success" && \
+              "${{ needs.code-analysis.result }}" == "success" ]]; then
+          echo "status=success" >> $GITHUB_OUTPUT
+        else
+          echo "status=failure" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Create Status Check
+      if: always()
+      run: |
+        echo "Pipeline Status: ${{ steps.status.outputs.status }}"
+        echo "Build Result: ${{ needs.build-and-test.result }}"
+        echo "Security Scan Result: ${{ needs.security-scan.result }}"
+        echo "Code Analysis Result: ${{ needs.code-analysis.result }}"
